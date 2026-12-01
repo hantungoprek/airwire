@@ -1,0 +1,59 @@
+name: Build Airwire Receiver for Windows
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    # Windows Server 2022 runner; built app runs on Windows 10 x64 and newer.
+    runs-on: windows-2022
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v6
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Install receiver and packager
+        working-directory: receiver
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e . pyinstaller
+
+      - name: Build standalone receiver
+        working-directory: receiver
+        run: >-
+          pyinstaller --noconfirm --clean --onedir --windowed
+          --name Airwire --collect-all sounddevice --collect-all _sounddevice_data
+          --collect-all pyogg --collect-all numpy
+          --add-data "airwire;airwire"
+          airwire/__main__.py
+
+      - name: Prepare portable ZIP
+        shell: pwsh
+        run: |
+          $out = "${{ github.workspace }}\dist\Airwire-Windows-x64"
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          Copy-Item "${{ github.workspace }}\receiver\dist\Airwire\*" $out -Recurse
+          Copy-Item "${{ github.workspace }}\receiver\Start Receiver.bat" $out
+          Copy-Item "${{ github.workspace }}\LICENSE" $out
+          Compress-Archive -Path "$out\*" -DestinationPath "${{ github.workspace }}\Airwire-Windows-x64.zip" -Force
+
+      - name: Upload portable ZIP
+        uses: actions/upload-artifact@v6
+        with:
+          name: Airwire-Windows-x64
+          path: Airwire-Windows-x64.zip
+
+      - name: Attach ZIP to tagged release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${GITHUB_REF_NAME}" Airwire-Windows-x64.zip --clobber

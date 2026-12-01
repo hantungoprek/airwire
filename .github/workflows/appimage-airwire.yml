@@ -1,0 +1,83 @@
+name: Build Airwire Receiver AppImage
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v6
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libopus0 libportaudio2 portaudio19-dev python3-tk patchelf librsvg2-bin
+          python -m pip install --upgrade pip
+
+      - name: Install receiver and packager
+        working-directory: receiver
+        run: python -m pip install -e . pyinstaller
+
+      - name: Build standalone receiver
+        working-directory: receiver
+        run: >-
+          pyinstaller --noconfirm --clean --onedir --name Airwire
+          --collect-all sounddevice --collect-all soundcard --collect-all numpy
+          --add-binary /usr/lib/x86_64-linux-gnu/libopus.so.0:.
+          --add-data airwire:airwire
+          airwire/__main__.py
+
+      - name: Assemble AppDir
+        run: |
+          mkdir -p AppDir/usr/bin AppDir/usr/lib AppDir/usr/share/applications AppDir/usr/share/icons/hicolor/256x256/apps
+          cp -a receiver/dist/Airwire/. AppDir/usr/bin/
+          cp /usr/lib/x86_64-linux-gnu/libopus.so.0 AppDir/usr/lib/
+          cat > AppDir/AppRun <<'EOF'
+          #!/bin/sh
+          HERE="$(dirname "$(readlink -f "$0")")"
+          export LD_LIBRARY_PATH="$HERE/usr/lib:$LD_LIBRARY_PATH"
+          exec "$HERE/usr/bin/Airwire" "$@"
+          EOF
+          chmod +x AppDir/AppRun
+          cat > AppDir/airwire.desktop <<'EOF'
+          [Desktop Entry]
+          Type=Application
+          Name=Airwire Receiver
+          Exec=AppRun
+          Icon=airwire
+          Categories=AudioVideo;Audio;
+          Terminal=false
+          EOF
+          cp AppDir/airwire.desktop AppDir/usr/share/applications/
+          rsvg-convert -w 256 -h 256 assets/logo.svg -o AppDir/usr/share/icons/hicolor/256x256/apps/airwire.png
+          cp AppDir/usr/share/icons/hicolor/256x256/apps/airwire.png AppDir/airwire.png
+
+      - name: Create AppImage
+        run: |
+          curl -fsSL -o appimagetool https://github.com/AppImage/AppImageKit/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x appimagetool
+          ARCH=x86_64 ./appimagetool --no-appstream AppDir Airwire-x86_64.AppImage
+
+      - name: Upload AppImage
+        uses: actions/upload-artifact@v6
+        with:
+          name: Airwire-AppImage-x86_64
+          path: Airwire-x86_64.AppImage
+
+      - name: Attach AppImage to tagged release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${GITHUB_REF_NAME}" Airwire-x86_64.AppImage --clobber
