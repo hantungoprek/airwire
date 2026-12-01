@@ -17,12 +17,12 @@ jobs:
       run:
         working-directory: android
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "21"
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v6
       - name: Build Debug & Release APKs and run unit tests
         run: ./gradlew assembleDebug assembleRelease testDebugUnitTest --console=plain
       - name: Prepare APK artifacts
@@ -30,7 +30,7 @@ jobs:
           mkdir -p ../dist/android
           cp app/build/outputs/apk/release/*.apk ../dist/android/Airwire-android-release.apk
           cp app/build/outputs/apk/debug/*.apk ../dist/android/Airwire-android-debug.apk
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: airwire-android
           path: dist/android/*.apk
@@ -42,8 +42,8 @@ jobs:
       run:
         working-directory: receiver
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
       - name: Install dependencies
@@ -78,7 +78,7 @@ jobs:
           Remove-Item _pyinstaller_entry.py
           New-Item -ItemType Directory -Force -Path ..\dist\windows | Out-Null
           Compress-Archive -Path dist\Airwire.exe -DestinationPath ..\dist\windows\Airwire-windows-x64.zip -Force
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: airwire-windows
           path: dist/windows/Airwire-windows-x64.zip
@@ -129,7 +129,7 @@ jobs:
           ./dist/airwire --help
           mkdir -p ../dist/linux
           tar -czf ../dist/linux/Airwire-linux-x64.tar.gz -C dist airwire
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: airwire-linux
           path: dist/linux/Airwire-linux-x64.tar.gz
@@ -176,7 +176,7 @@ jobs:
           rm -f _pyinstaller_entry.py
           mkdir -p ../dist/macos
           ditto -c -k --sequesterRsrc --keepParent dist/Airwire.app ../dist/macos/Airwire-macos-arm64.zip
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: airwire-macos
           path: dist/macos/Airwire-macos-arm64.zip
@@ -188,7 +188,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Download all artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           path: release-assets
           merge-multiple: true
