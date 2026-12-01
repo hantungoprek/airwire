@@ -1,0 +1,199 @@
+name: Build & Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-android:
+    name: Build Android (APK)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build Debug & Release APKs and run unit tests
+        run: ./gradlew assembleDebug assembleRelease testDebugUnitTest --console=plain
+      - name: Prepare APK artifacts
+        run: |
+          mkdir -p ../dist/android
+          cp app/build/outputs/apk/release/*.apk ../dist/android/Airwire-android-release.apk
+          cp app/build/outputs/apk/debug/*.apk ../dist/android/Airwire-android-debug.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: airwire-android
+          path: dist/android/*.apk
+
+  build-windows:
+    name: Build Windows (x64)
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: receiver
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install -e . pyinstaller
+      - name: Run receiver tests
+        run: python -m pytest -q
+      - name: Build Windows executable
+        shell: pwsh
+        run: |
+          $opusDll = python -c "import pyogg, os; print(os.path.join(os.path.dirname(pyogg.__file__), 'opus.dll'))"
+          @'
+          import sys
+          from airwire.__main__ import main
+          sys.exit(main())
+          '@ | Set-Content -Encoding UTF8 _pyinstaller_entry.py
+
+          pyinstaller `
+            --noconfirm `
+            --clean `
+            --onefile `
+            --windowed `
+            --name Airwire `
+            --add-binary "${opusDll};." `
+            --collect-all sounddevice `
+            --collect-all soundcard `
+            --hidden-import soundcard `
+            _pyinstaller_entry.py
+
+          Remove-Item _pyinstaller_entry.py
+          New-Item -ItemType Directory -Force -Path ..\dist\windows | Out-Null
+          Compress-Archive -Path dist\Airwire.exe -DestinationPath ..\dist\windows\Airwire-windows-x64.zip -Force
+      - uses: actions/upload-artifact@v4
+        with:
+          name: airwire-windows
+          path: dist/windows/Airwire-windows-x64.zip
+
+  build-linux:
+    name: Build Linux (x64)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: receiver
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install system libraries
+        run: sudo apt-get update && sudo apt-get install -y libopus0 libportaudio2 python3-tk
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install -e . pyinstaller
+      - name: Run receiver tests
+        run: python -m pytest -q
+      - name: Build Linux executable
+        run: |
+          OPUS_LIB=$(ldconfig -p | awk '/libopus\.so\.0/{print $NF; exit}')
+          PORTAUDIO_LIB=$(ldconfig -p | awk '/libportaudio\.so\.2/{print $NF; exit}')
+          cat << 'EOF' > _pyinstaller_entry.py
+          import sys
+          from airwire.__main__ import main
+          sys.exit(main())
+          EOF
+
+          pyinstaller \
+            --noconfirm \
+            --clean \
+            --onefile \
+            --name airwire \
+            --add-binary "${OPUS_LIB}:." \
+            --add-binary "${PORTAUDIO_LIB}:." \
+            --collect-all sounddevice \
+            --collect-all soundcard \
+            --hidden-import soundcard \
+            _pyinstaller_entry.py
+
+          rm -f _pyinstaller_entry.py
+          ./dist/airwire --help
+          mkdir -p ../dist/linux
+          tar -czf ../dist/linux/Airwire-linux-x64.tar.gz -C dist airwire
+      - uses: actions/upload-artifact@v4
+        with:
+          name: airwire-linux
+          path: dist/linux/Airwire-linux-x64.tar.gz
+
+  build-macos:
+    name: Build macOS (arm64)
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: receiver
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install libopus
+        run: brew install opus
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install -e . pyinstaller
+      - name: Run receiver tests
+        run: python -m pytest -q
+      - name: Build macOS app bundle
+        run: |
+          OPUS_LIB="$(brew --prefix opus)/lib/libopus.dylib"
+          cat << 'EOF' > _pyinstaller_entry.py
+          import sys
+          from airwire.__main__ import main
+          sys.exit(main())
+          EOF
+
+          pyinstaller \
+            --noconfirm \
+            --clean \
+            --onedir \
+            --windowed \
+            --name Airwire \
+            --add-binary "${OPUS_LIB}:." \
+            --collect-all sounddevice \
+            _pyinstaller_entry.py
+
+          rm -f _pyinstaller_entry.py
+          mkdir -p ../dist/macos
+          ditto -c -k --sequesterRsrc --keepParent dist/Airwire.app ../dist/macos/Airwire-macos-arm64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: airwire-macos
+          path: dist/macos/Airwire-macos-arm64.zip
+
+  release:
+    name: Create GitHub Release
+    needs: [build-android, build-windows, build-linux, build-macos]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+      - name: Publish Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: release-assets/*

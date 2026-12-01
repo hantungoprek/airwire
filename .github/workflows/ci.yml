@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 jobs:
   receiver:
@@ -12,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest, macos-latest]
     defaults:
       run:
         working-directory: receiver
@@ -23,10 +24,13 @@ jobs:
           python-version: "3.13"
       - name: Install libopus (Ubuntu)
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libopus0
+        run: sudo apt-get update && sudo apt-get install -y libopus0 libportaudio2
       - name: Install libopus (macOS)
         if: runner.os == 'macOS'
         run: brew install opus
+      - name: Install libopus (Windows)
+        if: runner.os == 'Windows'
+        run: pip install "pyogg==0.6.14a1"
       - name: Install test dependencies
         run: pip install numpy pytest
       - name: Run tests
